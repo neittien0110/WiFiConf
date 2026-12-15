@@ -38,7 +38,19 @@ public:
     void setDeviceID(String id);
     void setMacAddress(String mac);
     void setLastOkSsid(String ssid);
-    void addOrUpdateWiFi(String ssid, String pass);
+
+    /**
+     * @brief Lưu một mạng. SSID đã có thì đổi mật khẩu tại chỗ, chưa có thì thêm vào cuối.
+     * @param replaceIdx Vị trí bị ghi đè khi danh sách đã đầy
+     * @return false nếu danh sách đầy mà replaceIdx không hợp lệ (không lưu gì)
+     */
+    bool addOrUpdateWiFi(String ssid, String pass, int replaceIdx = -1);
+
+    /**
+     * @brief Xóa mạng ở vị trí index, các mạng phía sau được dồn lên.
+     * @return false nếu index không hợp lệ
+     */
+    bool removeWiFi(int index);
 
 private:
     void loadDefaults();

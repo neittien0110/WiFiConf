@@ -44,7 +44,6 @@ wifi_en | cho phép bật wifi
 ## Mã nguồn
 
 - [WiFiManger](./src/WiFiManager.h): lớp vỏ, đóng gói toàn bộ truy cập wifi trong vài hàm đơn giản/
-- [WiFiEnrollByerial](./src/WiFiEnrollBySerial.h): cấu hình [bộ tham số](#data-object-lưu-trữ-cấu-hình-vĩnh-viễn-trong-flash) qua serial với các lệnh theo qui ước.
 - [WiFiSelfEnroll](./src/WiFiSelfEnroll.h): cấu hình [bộ tham số] qua [WiFiAdhoc]() với các lệnh theo qui ước.
 - [WiFiSelfEnroll](./src/WiFiSelfEnroll.h): xây dựng trang WiFi Adhoc
 

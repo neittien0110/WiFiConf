@@ -9,8 +9,8 @@
     #include <ESP8266WebServer.h>       /// create webserver
 #endif
 
-/// @brief the default wifi SSID
-#define SOICT_WIFI_SSID "SOICT_CORE_BOARD"
+/// @brief Tiền tố tên AP, Device ID được nối vào sau
+#define SOICT_WIFI_SSID "AP_"
 /// @brief the default wifi password
 #define SOICT_WIFI_PASSWORD "12345678"
 
@@ -44,10 +44,13 @@ class WiFiSelfEnroll{
         static void _APIScan() ;
         static void _APISave();
         static void _APISettings();
+        static void _APIList();
+        static void _APIMove();
+        static void _APIDelete();
         static void _Reboot();  
         void _loop();
     public:
-        void ReadWiFiConfig();
+        static void ReadWiFiConfig();
         void SetupStation(const char * ssid, const char * password);    
         void setup();  
         void setup(const char * adhoc_ssid, const char * adhoc_password);    

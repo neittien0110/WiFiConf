@@ -1,18 +1,31 @@
 #include "ConfigManager.h"
 
+// ---- Cấu hình mặc định, dùng khi chưa có /_sys_config.json ----
+#define DEFAULT_SSID_1     "SOICT_CORE_BOARD"
+#define DEFAULT_PASS_1     "12345678"
+#define DEFAULT_MAC        ""
+#define DEFAULT_DEVICE_ID  "mydevice"
+
 ConfigManager::ConfigManager() {}
 
 bool ConfigManager::begin() {
+#if defined(ARDUINO_ARCH_ESP32)
+    return LittleFS.begin(true);   // Tự format nếu phân vùng còn trống
+#else
     return LittleFS.begin();
+#endif
 }
 
 void ConfigManager::loadDefaults() {
-    params.netCount = 1;
-    params.net[0].ssid = "SOICT_CORE_BOARD";
-    params.net[0].password = "12345678";
-    params.lastOkSsid = "SOICT_CORE_BOARD";
-    params.macAddress = "24:24:B7:D0:B6:1C";
-    params.deviceID = "tiennd";
+    params.netCount = 0;
+    if (params.netCount < NUM_OF_SSID) {
+        params.net[params.netCount].ssid = DEFAULT_SSID_1;
+        params.net[params.netCount].password = DEFAULT_PASS_1;
+        params.netCount++;
+    };
+    params.lastOkSsid = DEFAULT_SSID_1;
+    params.macAddress = DEFAULT_MAC;
+    params.deviceID = DEFAULT_DEVICE_ID;
     params.wifiEnabled = true;
 }
 
@@ -41,9 +54,9 @@ void ConfigManager::loadAll() {
     }
 
     // Read general configurations
-    params.lastOkSsid = doc["ok"] | "SOICT_CORE_BOARD";
-    params.macAddress = doc["mac"] | "24:24:B7:D0:B6:1C";
-    params.deviceID = doc["dev_id"] | "tiennd";
+    params.lastOkSsid = doc["ok"] | DEFAULT_SSID_1;
+    params.macAddress = doc["mac"] | DEFAULT_MAC;
+    params.deviceID = doc["dev_id"] | DEFAULT_DEVICE_ID;
     params.wifiEnabled = doc["wifi_en"] | true;
 
     // Read WiFi Array
@@ -55,11 +68,6 @@ void ConfigManager::loadAll() {
         params.net[params.netCount].ssid = obj["s"].as<String>();
         params.net[params.netCount].password = obj["p"].as<String>();
         params.netCount++;
-    }
-
-    if (params.netCount == 0) {
-        loadDefaults();
-        saveAll();
     }
 }
 
@@ -105,57 +113,39 @@ void ConfigManager::setWifiEnabled(bool enabled) {
     saveAll();
 }
 
-void ConfigManager::addOrUpdateWiFi(String ssid, String pass) {
-    // 1. If SSID already exists, update password and move it to index 0 (newest)
+bool ConfigManager::addOrUpdateWiFi(String ssid, String pass, int replaceIdx) {
+    // Mặc định thêm vào cuối; SSID đã có thì giữ nguyên vị trí
+    int idx = params.netCount;
     for (uint8_t i = 0; i < params.netCount; i++) {
         if (params.net[i].ssid == ssid) {
-            params.net[i].password = pass;
-            WiFiCredential temp = params.net[i];
-            for (int j = i; j > 0; j--) {
-                params.net[j] = params.net[j - 1];
-            }
-            params.net[0] = temp;
-            saveAll();
-            return;
+            idx = i;
+            break;
         }
     }
 
-    // 2. If below capacity, shift right and insert at index 0
-    if (params.netCount < NUM_OF_SSID) {
-        for (int i = params.netCount; i > 0; i--) {
-            params.net[i] = params.net[i - 1];
-        }
-        params.net[0].ssid = ssid;
-        params.net[0].password = pass;
-        params.netCount++;
-    } 
-    // 3. Array full: Replace the oldest SSID (not matching params.lastOkSsid)
-    else {
-        int replaceIdx = -1;
-        // Search from back (oldest) to front
-        for (int i = NUM_OF_SSID - 1; i >= 0; i--) {
-            if (params.net[i].ssid != params.lastOkSsid) {
-                replaceIdx = i;
-                break;
-            }
-        }
-
-        // Safety fallback if all entries equal lastOkSsid
-        if (replaceIdx == -1) replaceIdx = NUM_OF_SSID - 1;
-
-        // Shift items after replaceIdx up, then shift preceding items right to insert at front
-        for (int i = replaceIdx; i < NUM_OF_SSID - 1; i++) {
-            params.net[i] = params.net[i + 1];
-        }
-        for (int i = NUM_OF_SSID - 1; i > 0; i--) {
-            params.net[i] = params.net[i - 1];
-        }
-
-        params.net[0].ssid = ssid;
-        params.net[0].password = pass;
+    // Danh sách đầy: chỉ lưu khi được chỉ định vị trí ghi đè
+    if (idx >= NUM_OF_SSID) {
+        if (replaceIdx < 0 || replaceIdx >= NUM_OF_SSID) return false;
+        idx = replaceIdx;
     }
 
+    params.net[idx].ssid = ssid;
+    params.net[idx].password = pass;
+    if (idx == params.netCount) params.netCount++;
     saveAll();
+    return true;
+}
+
+bool ConfigManager::removeWiFi(int index) {
+    if (index < 0 || index >= params.netCount) return false;
+
+    for (uint8_t i = index; i + 1 < params.netCount; i++) {
+        params.net[i] = params.net[i + 1];
+    }
+    params.netCount--;
+    params.net[params.netCount] = WiFiCredential();
+    saveAll();
+    return true;
 }
 
 ConfigManager configMgr;

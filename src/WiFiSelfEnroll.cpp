@@ -1,5 +1,13 @@
 #include "WiFiSelfEnroll.h"         
 #include "WiFiManager.h"
+#include "ConfigManager.h"
+#include "WebPages.h"
+#include "MacUtils.h"
+
+// Nhiều board ESP32 không định nghĩa sẵn LED_BUILTIN
+#ifndef LED_BUILTIN
+#define LED_BUILTIN 2
+#endif
 
 /// @brief  the current ssid. A pointer to parambuf
 String WiFiSelfEnroll::ssid;
@@ -23,141 +31,184 @@ WiFiClient WiFiSelfEnroll::wificlient;
 /// @brief send the homepage html to client
 /// @details entrypoint http://192.168.15.1/
 void WiFiSelfEnroll::_HomePage() {
-    File file = LittleFS.open("/index.html", "r");
-    if (!file) {
-        server.send(404, "text/plain", "File not found");
-        return;
-    }
-    server.streamFile(file, "text/html");
-    file.close();
+    server.send_P(200, "text/html", PAGE_INDEX);
 }
 
 /*-------------------------------------------------------------------------*/
 /// @brief send the scan wifi html to client
 /// @details entrypoint http://192.168.15.1/enroll
 void WiFiSelfEnroll::_EnrollPage() {
-    File file = LittleFS.open("/enroll.html", "r");
-    if (!file) {
-        server.send(404, "text/plain", "File not found");
-        return;
-    }
-    server.streamFile(file, "text/html");
-    file.close();
+    server.send_P(200, "text/html", PAGE_ENROLL);
 }
 
 /*-------------------------------------------------------------------------*/
-/// @brief send wifi list in csv format to web client
+/// @brief WebAPI: quét các mạng xung quanh
 /// @details entrypoint http://192.168.15.1/cgi/scan
-/// @example 812A,12345678,dce-ktmt,66668888
+/// @example [{"s":"812A","rssi":-60,"lock":true}]
 void WiFiSelfEnroll::_APIScan()  {
     int n = WiFi.scanNetworks();
     #if defined(DEBUG_WIFI_SETTING)
-        Serial.println("scan done");
+        Serial.printf("scan done, %d networks\n", n);
     #endif
-    String res = String(200);
-    res = "";
-    if (n != 0) {
-        #if defined(DEBUG_WIFI_SETTING)
-            Serial.print(n);
-            Serial.println(" networks found");
-        #endif
-        for (int i = 0; i < n; ++i) {
-            // Print SSID and RSSI for each network found
-            res = res + WiFi.SSID(i) + ',' + WiFi.RSSI(i);
-            if (i != n-1) {res = res +',';}
-            #if defined(DEBUG_WIFI_SETTING)
-                Serial.println(res);
-            #endif
-        delay(10);
-        }
-    }
-#if defined(DEBUG_WIFI_SETTING)     
-    Serial.println(res);
+    JsonDocument doc;
+    JsonArray list = doc.to<JsonArray>();
+    for (int i = 0; i < n; ++i) {
+    #if defined(DEBUG_WIFI_SETTING)
+        Serial.printf("  '%s' ch=%d rssi=%d enc=%d %s\n", WiFi.SSID(i).c_str(), (int)WiFi.channel(i),
+                      (int)WiFi.RSSI(i), (int)WiFi.encryptionType(i), WiFi.BSSIDstr(i).c_str());
+    #endif
+        JsonObject item = list.add<JsonObject>();
+        item["s"] = WiFi.SSID(i);
+        item["rssi"] = WiFi.RSSI(i);
+#if defined(ARDUINO_ARCH_ESP32)
+        item["lock"] = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+#else
+        item["lock"] = WiFi.encryptionType(i) != ENC_TYPE_NONE;
 #endif
-    server.send(200,"text/plain", res);
+    }
+    WiFi.scanDelete();      // Giải phóng bộ nhớ kết quả quét
+    String res;
+    serializeJson(doc, res);
+    server.send(200, "application/json", res);
 }
 /*-------------------------------------------------------------------------*/
-/// @brief WebAPI: receive ssid, pass from the HttpGet and save to permanent storage
-/// @details exntrypoint http://192.168.15.1/cgi/save?s=ssid&p=password
+/// @brief WebAPI: receive ssid, pass, device id and save to /_sys_config.json
+/// @details exntrypoint http://192.168.15.1/cgi/save?s=ssid&p=password&d=deviceid
 void WiFiSelfEnroll::_APISave()  {
 #if defined(DEBUG_WIFI_SETTING)    
     Serial.println("WiFiSelf: /cgi/save");
     Serial.println(server.uri());
 #endif        
-    String myArg="s";
-    /// Save SSID
-    if (server.hasArg(myArg)) {
-        ssid = server.arg(myArg);
-        File f = LittleFS.open("/ssid.txt", "w");
-        f.print(ssid);
-        f.close();
-    }    
+    /// Save MAC: rỗng thì bỏ qua, sai cú pháp thì báo lỗi
+    String newMac = server.arg("m");
+    newMac.trim();
+    if (newMac == "-") {
+        configMgr.setMacAddress("");        // Xóa MAC giả, về MAC thật sau khi restart
+    } else if (newMac.length() > 0) {
+        uint8_t mac[6];
+        if (!parseMac(newMac.c_str(), mac)) {
+            server.send(400, "text/plain", "Invalid MAC address");
+            return;
+        }
+        newMac.toUpperCase();
+        newMac.replace('-', ':');
+        configMgr.setMacAddress(newMac);    // Được áp dụng sau khi restart
+    }
 
-    /// Save Password
-    myArg="p";
-    if (server.hasArg(myArg)) {
-        ssid = server.arg(myArg);
-        File f = LittleFS.open("/password.txt", "w");
-        f.print(ssid);
-        f.close();
-    }    
+    /// Save SSID and password
+    if (server.hasArg("s") && server.hasArg("p") && server.arg("s").length() > 0) {
+        int replaceIdx = server.hasArg("r") ? server.arg("r").toInt() : -1;
+        if (!configMgr.addOrUpdateWiFi(server.arg("s"), server.arg("p"), replaceIdx)) {
+            server.send(409, "text/plain", "WiFi list is full");   // Trang web sẽ hỏi ghi đè mạng nào
+            return;
+        }
+    }
 
     /// Save DeviceID
-    myArg="d";
-    if (server.hasArg(myArg)) {
-        ssid = server.arg(myArg);
-        File f = LittleFS.open("/deviceid.txt", "w");
-        f.print(ssid);
-        f.close();
-    }    
+    if (server.hasArg("d")) {
+        configMgr.setDeviceID(server.arg("d"));
+    }
 
-    /// clear all params
-
-
-    
     /// Response to the web client
     server.send(200,"text/plain", "done deal");
 }
 
 /*-------------------------------------------------------------------------*/
 /// @brief WebAPI: reponse the wifi configuration and device id
-/// @details exntrypoint http://192.168.15.1/cgi/save?n=ssid&p=password
+/// @details exntrypoint http://192.168.15.1/cgi/settings
 void WiFiSelfEnroll::_APISettings()  {
-    char buf[50];
-    (ssid + "," + password + ',' + deviceid).toCharArray(buf,50);
+    ReadWiFiConfig();
+    String realMac = wifiMgr.hardwareMac();
+    if (realMac.length() == 0) realMac = WiFi.macAddress();
+
+    JsonDocument doc;
+    doc["ssid"] = ssid;
+    doc["did"] = deviceid;
+    doc["mac"] = realMac;                           // MAC thật của chip
+    doc["spoof"] = configMgr.params.macAddress;     // MAC giả, rỗng nếu không dùng
+    doc["max"] = NUM_OF_SSID;
+    String res;
+    serializeJson(doc, res);
 #if defined(DEBUG_WIFI_SETTING)    
     Serial.print("WiFiSelf: /cgi/settings - ");
-    Serial.println(buf);
+    Serial.println(res);
 #endif
-    /// Response to the web client
-    server.send(200,"text/plain", buf);
+    server.send(200, "application/json", res);
 }
 
 /*-------------------------------------------------------------------------*/
-/// @brief Read the ssid / deviceid into flash memory
-/// @return e.g. '812A,12345678'
-void WiFiSelfEnroll::ReadWiFiConfig()  {
-#if defined(DEBUG_WIFI_SETTING)
-    Serial.printf("ReadWiFiConfig");
-#endif    
-    /// Control the flash memory with its idendification namespace, and read mode
-    if (LittleFS.exists("/ssid.txt")) {
-        File f = LittleFS.open("/ssid.txt", "r");
-        ssid = f.readStringUntil('\n');
-        f.close();
+/// @brief WebAPI: trả về các mạng đã lưu theo thứ tự ưu tiên (chỉ cho biết có mật khẩu hay không)
+/// @details entrypoint http://192.168.15.1/cgi/list
+void WiFiSelfEnroll::_APIList()  {
+    JsonDocument doc;
+    JsonArray list = doc.to<JsonArray>();
+    for (uint8_t i = 0; i < configMgr.params.netCount; i++) {
+        JsonObject item = list.add<JsonObject>();
+        item["s"] = configMgr.params.net[i].ssid;
+        item["lock"] = configMgr.params.net[i].password.length() > 0;
+    }
+    String res;
+    serializeJson(doc, res);
+    server.send(200, "application/json", res);
+}
+
+/*-------------------------------------------------------------------------*/
+/// @brief WebAPI: đổi chỗ một mạng với mạng liền trên (d=-1) hoặc liền dưới (d=1)
+/// @details entrypoint http://192.168.15.1/cgi/move?i=index&d=-1
+void WiFiSelfEnroll::_APIMove()  {
+    int from = server.arg("i").toInt();
+    int dir  = server.arg("d").toInt();
+    int to   = from + dir;
+    int count = configMgr.params.netCount;
+
+    if (!server.hasArg("i") || (dir != 1 && dir != -1) || from < 0 || from >= count || to < 0 || to >= count) {
+        server.send(400, "text/plain", "Invalid request");
+        return;
     }
 
-    if (LittleFS.exists("/deviceid.txt")) {
-        File f = LittleFS.open("/deviceid.txt", "r");
-        deviceid = f.readStringUntil('\n');
-        f.close();
-    }    
+    WiFiCredential temp = configMgr.params.net[from];
+    configMgr.params.net[from] = configMgr.params.net[to];
+    configMgr.params.net[to] = temp;
+    configMgr.saveAll();
+    server.send(200, "text/plain", "done");
+}
 
-    if (LittleFS.exists("/password.txt")) {
-        File f = LittleFS.open("/password.txt", "r");
-        password = f.readStringUntil('\n');
-        f.close();
-    }  
+/*-------------------------------------------------------------------------*/
+/// @brief WebAPI: xóa một mạng đã lưu
+/// @details entrypoint http://192.168.15.1/cgi/delete?i=index&s=ssid
+void WiFiSelfEnroll::_APIDelete()  {
+    int idx = server.arg("i").toInt();
+    // Đối chiếu cả tên để không xóa nhầm khi trang đang hiển thị danh sách cũ
+    if (!server.hasArg("i") || idx < 0 || idx >= configMgr.params.netCount
+        || configMgr.params.net[idx].ssid != server.arg("s")) {
+        server.send(400, "text/plain", "Invalid request");
+        return;
+    }
+    configMgr.removeWiFi(idx);
+    server.send(200, "text/plain", "done");
+}
+
+/*-------------------------------------------------------------------------*/
+/// @brief Read the ssid / password / deviceid from the loaded configuration
+void WiFiSelfEnroll::ReadWiFiConfig()  {
+#if defined(DEBUG_WIFI_SETTING)
+    Serial.println("ReadWiFiConfig");
+#endif    
+    ssid = "";
+    password = "";
+    deviceid = configMgr.params.deviceID;
+    if (configMgr.params.netCount == 0) return;
+
+    // Ưu tiên mạng lastOkSsid, nếu không có thì lấy mạng đầu tiên
+    uint8_t idx = 0;
+    for (uint8_t i = 0; i < configMgr.params.netCount; i++) {
+        if (configMgr.params.net[i].ssid == configMgr.params.lastOkSsid) {
+            idx = i;
+            break;
+        }
+    }
+    ssid = configMgr.params.net[idx].ssid;
+    password = configMgr.params.net[idx].password;
 }        
     
 /*-------------------------------------------------------------------------*/
@@ -196,20 +247,23 @@ void WiFiSelfEnroll::SetupStation(const char * adhoc_ssid, const char * adhoc_pa
     Serial.println(adhoc_password);
 #endif    
     
+    /// Tắt hẳn radio để xóa trạng thái của các lần thử kết nối Station trước đó
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect();
+    WiFi.mode(WIFI_OFF);
+    delay(200);
+
     /// set as a Wi-Fi station and access point simultaneously
     WiFi.mode(WIFI_AP_STA);
+    delay(100);
 
-    /// Broadcast the Adhoc WiFi
-    if (WiFi.softAPConfig(local_ip,gateway,subnet)) {
+    /// Broadcast the Adhoc WiFi. Phải phát AP trước, cấu hình IP sau
+    bool apOk = WiFi.softAP(adhoc_ssid, adhoc_password);
+    delay(100);
+    bool ipOk = WiFi.softAPConfig(local_ip, gateway, subnet);
 #if defined(DEBUG_WIFI_SETTING)
-        Serial.println("WiFi configuration is okay");
-#endif                
-    }
-    if (WiFi.softAP(adhoc_ssid, adhoc_password,9,false)) {
-#if defined(DEBUG_WIFI_SETTING)
-        Serial.println("WiFi is ready!");
-#endif                 
-    }
+    Serial.printf("softAP: %s, softAPConfig: %s\n", apOk ? "OK" : "FAIL", ipOk ? "OK" : "FAIL");
+#endif
 
 #if defined(DEBUG_WIFI_SETTING)     
     /// WiFi is ready
@@ -223,6 +277,9 @@ void WiFiSelfEnroll::SetupStation(const char * adhoc_ssid, const char * adhoc_pa
     server.on("/cgi/scan", _APIScan);
     server.on("/cgi/save", _APISave);
     server.on("/cgi/settings", _APISettings);
+    server.on("/cgi/list", _APIList);
+    server.on("/cgi/move", _APIMove);
+    server.on("/cgi/delete", _APIDelete);
     server.on("/restart", _Reboot);
     /// Show the own website
     server.begin();
@@ -333,9 +390,11 @@ bool WiFiSelfEnroll::IsConfigOK(){
     return false;
 }
 
-/// @brief make sure WiFi ssid/password is correct. Otherwise, raise the Adhoc AP Station with ssid = SOICT_CORE_BOARD and password =  12345678
+/// @brief make sure WiFi ssid/password is correct. Otherwise, raise the Adhoc AP Station with ssid = AP_<DeviceID> and password =  12345678
 void WiFiSelfEnroll::setup() {
-    WiFiSelfEnroll::setup(SOICT_WIFI_SSID, SOICT_WIFI_PASSWORD);
+    String apName = String(SOICT_WIFI_SSID) + configMgr.params.deviceID;
+    apName = apName.substring(0, 32);    // Tên WiFi tối đa 32 ký tự
+    WiFiSelfEnroll::setup(apName.c_str(), SOICT_WIFI_PASSWORD);
 }
 
 /// @brief make sure WiFi ssid/password is correct. Otherwise, raise the Adhoc AP Station to enter the new config
