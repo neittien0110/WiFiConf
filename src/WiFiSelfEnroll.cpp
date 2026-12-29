@@ -1,5 +1,5 @@
 #include "WiFiSelfEnroll.h"         
-#include "WiFiManager.h"
+#include "WiFiConf.h"
 #include "ConfigManager.h"
 #include "WebPages.h"
 #include "MacUtils.h"
@@ -79,6 +79,13 @@ void WiFiSelfEnroll::_APISave()  {
     Serial.println("WiFiSelf: /cgi/save");
     Serial.println(server.uri());
 #endif        
+    /// Xóa toàn bộ cấu hình về mặc định
+    if (server.arg("clear") == "true") {
+        configMgr.resetToDefaults();
+        server.send(200, "text/plain", "All settings reset. Press Restart to apply.");
+        return;
+    }
+
     /// Save MAC: rỗng thì bỏ qua, sai cú pháp thì báo lỗi
     String newMac = server.arg("m");
     newMac.trim();

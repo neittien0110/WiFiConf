@@ -1,4 +1,4 @@
-#include "WiFiManager.h"
+#include "WiFiConf.h"
 #include "WiFiSelfEnroll.h"     // Trang đăng ký WiFi bằng Web adhoc
 #include "ConfigManager.h"
 #include "MacUtils.h"

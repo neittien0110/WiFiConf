@@ -145,11 +145,13 @@ tr:nth-child(even) {
       }))
     }
     function PureSettings() {
-      if (confirm("Make sure that you want to clear all settings here?. Others should be kept.", "")) {
+      if (confirm("Reset ALL settings (saved WiFi, Device ID, MAC) to default?")) {
         fetch('/cgi/save?clear=true')
         .then(res => res.text())
         .then(text => {
-        window.alert(text);
+          window.alert(text);
+          GetSettings();
+          LoadWiFiList();
         });
       }
     }

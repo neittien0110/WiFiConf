@@ -136,6 +136,11 @@ bool ConfigManager::addOrUpdateWiFi(String ssid, String pass, int replaceIdx) {
     return true;
 }
 
+void ConfigManager::resetToDefaults() {
+    loadDefaults();
+    saveAll();
+}
+
 bool ConfigManager::removeWiFi(int index) {
     if (index < 0 || index >= params.netCount) return false;
 

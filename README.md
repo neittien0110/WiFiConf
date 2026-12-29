@@ -16,7 +16,7 @@
   2. deviceid do người dùng tự đặt
   3. địa chỉ mac để spoofing
   4. sử dụng, hoặc dừng wifi
-- Có thể cấu hình qua 2 đường: wifi Adhoc, hoặc serial  
+- Có thể cấu hình qua đường: wifi Adhoc
   
 ## Data Object lưu trữ cấu hình vĩnh viễn trong Flash
 
@@ -43,7 +43,7 @@ wifi_en | cho phép bật wifi
 
 ## Mã nguồn
 
-- [WiFiManger](./src/WiFiManager.h): lớp vỏ, đóng gói toàn bộ truy cập wifi trong vài hàm đơn giản/
+- [WiFiManger](./src/WiFiConf.h): lớp vỏ, đóng gói toàn bộ truy cập wifi trong vài hàm đơn giản/
 - [WiFiSelfEnroll](./src/WiFiSelfEnroll.h): cấu hình [bộ tham số] qua [WiFiAdhoc]() với các lệnh theo qui ước.
 - [WiFiSelfEnroll](./src/WiFiSelfEnroll.h): xây dựng trang WiFi Adhoc
 

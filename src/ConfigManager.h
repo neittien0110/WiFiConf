@@ -52,6 +52,9 @@ public:
      */
     bool removeWiFi(int index);
 
+    /** @brief Xóa toàn bộ cấu hình về mặc định (mạng, Device ID, MAC, bật/tắt WiFi) và lưu lại. */
+    void resetToDefaults();
+
 private:
     void loadDefaults();
 };
